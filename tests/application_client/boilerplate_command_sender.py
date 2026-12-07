@@ -29,8 +29,16 @@ class InsType(IntEnum):
     GET_APP_NAME   = 0x04
     GET_PUBLIC_KEY = 0x05
     SIGN_TX        = 0x06
+    SIGN_PERSONAL_MESSAGE = 0x08
+    PROVIDE_TOKEN_METADATA = 0x0A
+    SIGN_TYPED_DATA = 0x0C
 
 class Errors(IntEnum):
+    SW_MESSAGE_INVALID         = 0x6A80
+    SW_TYPED_DATA_INVALID      = 0x6A80
+    SW_TOKEN_METADATA_INVALID  = 0x6A80
+    SW_TOKEN_METADATA_UNTRUSTED = 0x6982
+    SW_TOKEN_METADATA_NO_ISSUER = 0x6A88
     SW_DENY                    = 0x6985
     SW_WRONG_P1P2              = 0x6A86
     SW_WRONG_DATA_LENGTH       = 0x6A87
@@ -98,12 +106,16 @@ class BoilerplateCommandSender:
 
 
     @contextmanager
-    def sign_tx(self, path: str, transaction: bytes) -> Generator[None, None, None]:
+    def sign_tx(self, path: str, transaction: bytes,
+                token_metadata: Optional[bytes] = None) -> Generator[None, None, None]:
         self.backend.exchange(cla=CLA,
                               ins=InsType.SIGN_TX,
                               p1=0x00,
                               p2=0x00,
                               data=pack_derivation_path(path))
+        if token_metadata is not None:
+            self.backend.exchange(cla=CLA, ins=InsType.PROVIDE_TOKEN_METADATA,
+                                  p1=0, p2=0, data=token_metadata)
         messages = split_message(transaction, MAX_APDU_LEN)
         # idx: int = P1.P1_START + 1
 
@@ -124,3 +136,34 @@ class BoilerplateCommandSender:
 
     def get_async_response(self) -> Optional[RAPDU]:
         return self.backend.last_async_response
+
+    @contextmanager
+    def sign_typed_data(self, path: str, payload: bytes,
+                        token_metadata: Optional[bytes] = None) -> Generator[None, None, None]:
+        """Send a QRL schema-and-values payload; review happens on the final APDU.
+
+        Token metadata, needed to clear-sign a token permit, goes before the payload."""
+        self.backend.exchange(cla=CLA, ins=InsType.SIGN_TYPED_DATA, p1=0, p2=0,
+                              data=pack_derivation_path(path) + len(payload).to_bytes(4, "big"))
+        if token_metadata is not None:
+            self.backend.exchange(cla=CLA, ins=InsType.PROVIDE_TOKEN_METADATA,
+                                  p1=0, p2=0, data=token_metadata)
+        chunks = split_message(payload, MAX_APDU_LEN)
+        if not chunks:
+            raise ValueError("Typed data requires a nonempty schema-and-values payload")
+        for chunk in chunks[:-1]:
+            self.backend.exchange(cla=CLA, ins=InsType.SIGN_TYPED_DATA, p1=1, p2=0, data=chunk)
+        with self.backend.exchange_async(cla=CLA, ins=InsType.SIGN_TYPED_DATA,
+                                          p1=2, p2=0, data=chunks[-1]) as response:
+            yield response
+
+    @contextmanager
+    def sign_personal_message(self, path: str, message: bytes) -> Generator[None, None, None]:
+        self.backend.exchange(cla=CLA, ins=InsType.SIGN_PERSONAL_MESSAGE, p1=0, p2=0,
+                              data=pack_derivation_path(path) + len(message).to_bytes(4, "big"))
+        chunks = split_message(message, MAX_APDU_LEN) or [b""]
+        for chunk in chunks[:-1]:
+            self.backend.exchange(cla=CLA, ins=InsType.SIGN_PERSONAL_MESSAGE, p1=1, p2=0, data=chunk)
+        with self.backend.exchange_async(cla=CLA, ins=InsType.SIGN_PERSONAL_MESSAGE,
+                                          p1=2, p2=0, data=chunks[-1]) as response:
+            yield response
