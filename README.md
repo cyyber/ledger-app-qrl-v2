@@ -42,6 +42,19 @@ docker run --rm -v "$PWD:/app" -w /app/tests <image-with-test-deps> \
 (Add the packages from `tests/requirements.txt` to the dev-tools image's
 `/opt/venv` once with `pip install -r tests/requirements.txt`.)
 
+To run the token clear-signing tests, build with
+`DEBUG=1 TOKEN_METADATA_TEST_KEY=1` and pass `--token-metadata-test-key` to pytest:
+
+```sh
+pytest tests --device flex --token-metadata-test-key
+```
+
+This option makes a missing issuer (`6A88`) fail the test instead of skipping it.
+Without it, builds with no configured issuer skip the positive token tests.
+Metadata authentication failures (`6982`) always fail fixture setup.
+CI runs both the default build and a separate test-key build for all supported devices.
+The public test key is for emulator testing only.
+
 Screen snapshots regenerate with `--golden_run` after intentional UI changes.
 
 ### End-to-end devnet test
@@ -134,3 +147,10 @@ would remove this trade-off rather than shrink it. We are tracking Ledger's SDK
 development and will upgrade this app as we are able.  Likewise, as we stress-test
 the app, we may find further optimisations that reduce writes or be better placed
 to estimate a "you get N signatures" number.
+
+### User-approved contacts
+
+Register a name/address/network binding on the device, store its HMAC receipt in
+the wallet, and show the name alongside the full native/token recipient or
+spender address. Contacts need no external issuer and do not grant spending
+permissions. See [CONTACTS.md](doc/CONTACTS.md) for the APDUs, lifetime and manual demo.

@@ -5,6 +5,18 @@
  */
 #define SW_OK 0x9000
 /**
+ * Status word for invalid token metadata format or field values.
+ */
+#define SW_TOKEN_METADATA_INVALID 0x6A80
+/**
+ * Status word for failed token metadata authentication.
+ */
+#define SW_TOKEN_METADATA_UNTRUSTED 0x6982
+/**
+ * Status word for no configured token metadata issuer.
+ */
+#define SW_TOKEN_METADATA_NO_ISSUER 0x6A88
+/**
  * Status word for denied by user.
  */
 #define SW_DENY 0x6985
@@ -56,3 +68,20 @@
  * Status word for signature fail.
  */
 #define SW_SIGNATURE_FAIL 0xB008
+
+/**
+ * Status word for malformed contact body or unsupported name characters.
+ */
+#define SW_CONTACT_INVALID 0x6A90
+/**
+ * Status word for a contact proof that does not authenticate on this seed.
+ */
+#define SW_CONTACT_UNTRUSTED 0x6A91
+/**
+ * Status word for a contact bound to a different transaction target or network.
+ */
+#define SW_CONTACT_MISMATCH 0x6A92
+/**
+ * Status word for a failure to derive or compute contact authentication material.
+ */
+#define SW_CONTACT_AUTH_FAIL 0xB009
