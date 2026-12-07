@@ -1,5 +1,5 @@
 from enum import IntEnum
-from typing import Generator, List, Optional
+from typing import Callable, Generator, List, Optional
 from contextlib import contextmanager
 
 from ragger.backend.interface import BackendInterface, RAPDU
@@ -29,8 +29,24 @@ class InsType(IntEnum):
     GET_APP_NAME   = 0x04
     GET_PUBLIC_KEY = 0x05
     SIGN_TX        = 0x06
+    PROVIDE_TOKEN_METADATA = 0x0A
+    REGISTER_CONTACT = 0x0F
+    PROVIDE_CONTACT = 0x10
+    GET_NAME_CHALLENGE = 0x11
+    PROVIDE_TRUSTED_NAME = 0x12
 
 class Errors(IntEnum):
+    SW_TRUSTED_NAME_INVALID = 0x6A93
+    SW_TRUSTED_NAME_UNTRUSTED = 0x6A94
+    SW_TRUSTED_NAME_NO_ISSUER = 0x6A95
+    SW_NAME_CHALLENGE_FAIL = 0xB00A
+    SW_CONTACT_INVALID = 0x6A90
+    SW_CONTACT_UNTRUSTED = 0x6A91
+    SW_CONTACT_MISMATCH = 0x6A92
+    SW_CONTACT_AUTH_FAIL = 0xB009
+    SW_TOKEN_METADATA_INVALID  = 0x6A80
+    SW_TOKEN_METADATA_UNTRUSTED = 0x6982
+    SW_TOKEN_METADATA_NO_ISSUER = 0x6A88
     SW_DENY                    = 0x6985
     SW_WRONG_P1P2              = 0x6A86
     SW_WRONG_DATA_LENGTH       = 0x6A87
@@ -98,12 +114,25 @@ class BoilerplateCommandSender:
 
 
     @contextmanager
-    def sign_tx(self, path: str, transaction: bytes) -> Generator[None, None, None]:
+    def sign_tx(self, path: str, transaction: bytes,
+                token_metadata: Optional[bytes] = None,
+                contact: Optional[bytes] = None,
+                trusted_name: Optional[Callable[[bytes], bytes]] = None) -> Generator[None, None, None]:
+        if contact is not None and trusted_name is not None:
+            raise ValueError("Supply a personal contact or an issuer name, not both")
         self.backend.exchange(cla=CLA,
                               ins=InsType.SIGN_TX,
                               p1=0x00,
                               p2=0x00,
                               data=pack_derivation_path(path))
+        if token_metadata is not None:
+            self.backend.exchange(cla=CLA, ins=InsType.PROVIDE_TOKEN_METADATA,
+                                  p1=0, p2=0, data=token_metadata)
+        if contact is not None:
+            self.backend.exchange(cla=CLA, ins=InsType.PROVIDE_CONTACT, p1=0, p2=0, data=contact)
+        if trusted_name is not None:
+            challenge = self.get_name_challenge()
+            self.provide_trusted_name(trusted_name(challenge))
         messages = split_message(transaction, MAX_APDU_LEN)
         # idx: int = P1.P1_START + 1
 
@@ -121,6 +150,23 @@ class BoilerplateCommandSender:
                                          p2=0x00,
                                          data=messages[-1]) as response:
             yield response
+
+    @contextmanager
+    def register_contact(self, body: bytes) -> Generator[None, None, None]:
+        """Require on-device approval before returning a reusable contact proof."""
+        with self.backend.exchange_async(cla=CLA, ins=InsType.REGISTER_CONTACT,
+                                         p1=0, p2=0, data=body) as response:
+            yield response
+
+    def get_name_challenge(self) -> bytes:
+        """Request a fresh challenge after SIGN_TX path, before transaction bytes."""
+        return self.backend.exchange(cla=CLA, ins=InsType.GET_NAME_CHALLENGE,
+                                     p1=0, p2=0, data=b"").data
+
+    def provide_trusted_name(self, payload: bytes) -> RAPDU:
+        """Authenticate a QNS attestation bound to the current session challenge."""
+        return self.backend.exchange(cla=CLA, ins=InsType.PROVIDE_TRUSTED_NAME,
+                                     p1=0, p2=0, data=payload)
 
     def get_async_response(self) -> Optional[RAPDU]:
         return self.backend.last_async_response
