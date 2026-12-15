@@ -40,6 +40,7 @@ ICON_NANOX = icons/app_qrl_14px.gif
 ICON_NANOSP = icons/app_qrl_14px.gif
 ICON_STAX = icons/app_qrl_32px.gif
 ICON_FLEX = icons/app_qrl_40px.gif
+ICON_APEX_P = icons/app_qrl_32px.gif
 
 # With the Nano NBGL Design, the Home Screen icon is the reverse of the App icon:
 # It should be on white background, with rounded corners.
