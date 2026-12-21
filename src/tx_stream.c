@@ -227,7 +227,6 @@ static bool field_end(tx_stream_t *s, zond_tx_t *tx) {
 
     switch (s->field) {
         case TX_F_LIST:
-        case TX_F_TO:
         case TX_F_DATA:
         case TX_F_ACCESS_LIST:
             break;
@@ -245,6 +244,9 @@ static bool field_end(tx_stream_t *s, zond_tx_t *tx) {
             break;
         case TX_F_GAS:
             tx->gas_len = len8;
+            break;
+        case TX_F_TO:
+            tx->to_len = len8;
             break;
         case TX_F_VALUE:
             tx->value_len = len8;
@@ -349,6 +351,12 @@ tx_stream_status_e tx_stream_feed(tx_stream_t *s, zond_tx_t *tx, const uint8_t *
 
             if (!field_begin(s, tx, is_list, flen)) {
                 return stream_fail(s);
+            }
+
+            if (s->field == TX_F_DATA) {
+                // In the single-byte form the byte we just read is the payload.
+                s->data_start = s->total_len - (uint32_t) (len - i) - (single ? 1u : 0u);
+                s->data_len = flen;
             }
 
             if (single) {

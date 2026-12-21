@@ -8,6 +8,7 @@
 #include <cmocka.h>
 
 #include "tx_stream.h"
+#include "contract_debug.h"
 
 // Unsigned QRL v2.0 type-2 sighash preimages (11 RLP fields), generated with
 // tests/e2e/qrltx.mjs. chain_id 3151908, nonce 1, tip 1 gwei, fee cap
@@ -223,6 +224,7 @@ static void test_valid_64byte_recipient_all_chunk_sizes(void **state) {
         assert_int_equal(c.tx.gas_len, 3);
         assert_int_equal(c.tx.gas[0], 0x07);
         assert_memory_equal(c.tx.to, TO_64B, 64);
+        assert_int_equal(c.tx.to_len, ADDRESS_LENGTH);
         assert_int_equal(c.tx.value_len, 7);
         assert_memory_equal(c.tx.value, VALUE_0_01, 7);
         assert_false(c.tx.has_data);
@@ -242,10 +244,56 @@ static void test_contract_creation(void **state) {
     for (size_t ci = 0; ci < N_CHUNK_SIZES; ci++) {
         assert_int_equal(feed_hex(&c, VALID_CONTRACT_CREATION, CHUNK_SIZES[ci]),
                          TX_STREAM_FINISHED);
-        // empty `to` (contract creation) leaves the zero-filled buffer
+        // The empty recipient is retained separately from the zero-filled buffer.
+        assert_int_equal(c.tx.to_len, 0);
         assert_memory_equal(c.tx.to, zeros, 64);
         assert_int_equal(c.tx.value_len, 7);
         assert_false(c.tx.has_data);
+    }
+}
+
+static void test_contract_creation_differs_from_zero_address(void **state) {
+    (void) state;
+    ctx_t creation;
+    ctx_t transfer;
+    const uint8_t zeros[ADDRESS_LENGTH] = {0};
+    const uint8_t bytecode[] = {0x60, 0x00, 0x60, 0x00, 0xf3};
+    const size_t data_lengths[] = {0, sizeof(bytecode)};
+
+    for (size_t di = 0; di < sizeof(data_lengths) / sizeof(data_lengths[0]); di++) {
+        for (size_t ci = 0; ci < N_CHUNK_SIZES; ci++) {
+            size_t n = build_tx(g_tx,
+                                sizeof(g_tx),
+                                NULL,
+                                0,
+                                VALUE_0_01,
+                                sizeof(VALUE_0_01),
+                                bytecode,
+                                data_lengths[di],
+                                NULL,
+                                0);
+            tx_stream_init(&creation.s, &creation.tx);
+            assert_int_equal(feed_chunked(&creation, g_tx, n, CHUNK_SIZES[ci]), TX_STREAM_FINISHED);
+
+            n = build_tx(g_tx,
+                         sizeof(g_tx),
+                         zeros,
+                         sizeof(zeros),
+                         VALUE_0_01,
+                         sizeof(VALUE_0_01),
+                         bytecode,
+                         data_lengths[di],
+                         NULL,
+                         0);
+            tx_stream_init(&transfer.s, &transfer.tx);
+            assert_int_equal(feed_chunked(&transfer, g_tx, n, CHUNK_SIZES[ci]), TX_STREAM_FINISHED);
+
+            assert_memory_equal(creation.tx.to, transfer.tx.to, sizeof(zeros));
+            assert_int_equal(creation.tx.to_len, 0);
+            assert_int_equal(transfer.tx.to_len, ADDRESS_LENGTH);
+            assert_true(creation.tx.has_data == (data_lengths[di] != 0));
+            assert_true(transfer.tx.has_data == (data_lengths[di] != 0));
+        }
     }
 }
 
@@ -479,6 +527,51 @@ static void test_reject_string_where_list_expected(void **state) {
     assert_rejected_all_chunk_sizes(buf, n);
 }
 
+// The diagnostic view must concatenate to exactly the original data field,
+// regardless of APDU splits, RLP length form and bytes after the field.
+static void test_contract_debug_stream(void **state) {
+    (void) state;
+    const size_t lengths[] = {0, 1, 2, 3, 4, 5, 55, 56, 67, 68, 69, 132, 255, 256, 511, 3000};
+    for (size_t i = 0; i < 3000; ++i) g_data[i] = (uint8_t) i;
+    for (size_t sample = 0; sample < sizeof(lengths) / sizeof(lengths[0]); sample++) {
+        const size_t length = lengths[sample];
+        const size_t n = build_simple(g_tx, sizeof(g_tx), g_data, length);
+        for (size_t chunk = 1; chunk <= 255; chunk++) {
+            tx_stream_t stream;
+            zond_tx_t tx;
+            tx_stream_init(&stream, &tx);
+            contract_debug_t debug = {0};
+            size_t reviewed = 0;
+            for (size_t pos = 0; pos < n; pos += chunk) {
+                size_t size = n - pos < chunk ? n - pos : chunk;
+                assert_int_equal(tx_stream_feed(&stream, &tx, g_tx + pos, size),
+                                 pos + size == n ? TX_STREAM_FINISHED : TX_STREAM_PROCESSING);
+                assert_true(contract_debug_feed(&debug, &stream, g_tx + pos, size));
+                const uint8_t *bytes;
+                uint32_t offset;
+                for (uint8_t row = 0; row < debug.rows; row++) {
+                    const size_t limit = reviewed == 0 ? 4 : 64;
+                    const size_t expected = length - reviewed < limit ? length - reviewed : limit;
+                    assert_true(expected > 0);
+                    assert_int_equal(contract_debug_row(&debug, row, &bytes, &offset), expected);
+                    assert_int_equal(offset, reviewed);
+                    assert_memory_equal(bytes, g_data + reviewed, expected);
+                    reviewed += expected;
+                }
+                assert_int_equal(contract_debug_row(&debug, debug.rows, &bytes, &offset), 0);
+                if (debug.rows) {
+                    assert_false(contract_debug_feed(&debug, &stream, g_tx + pos, size));
+                    contract_debug_advance(&debug);
+                }
+                assert_int_equal(debug.offset, reviewed);
+                assert_true(debug.length < 64);
+            }
+            assert_int_equal(debug.length, 0);
+            assert_int_equal(reviewed, length);
+        }
+    }
+}
+
 static void test_large_data_sets_flag_only(void **state) {
     (void) state;
     const size_t data_len = 3000;  // far above the old 510 byte buffer
@@ -610,6 +703,7 @@ static void test_init_resets_state(void **state) {
     assert_false(c.s.failed);
     assert_int_equal(c.s.total_len, 0);
     assert_int_equal(c.tx.to[0], 0);
+    assert_int_equal(c.tx.to_len, 0);
     assert_false(c.tx.has_data);
     assert_false(c.tx.has_access_list);
 }
@@ -648,6 +742,7 @@ int main(void) {
         cmocka_unit_test(test_builder_matches_reference_vectors),
         cmocka_unit_test(test_valid_64byte_recipient_all_chunk_sizes),
         cmocka_unit_test(test_contract_creation),
+        cmocka_unit_test(test_contract_creation_differs_from_zero_address),
         cmocka_unit_test(test_reject_20byte_recipient),
         cmocka_unit_test(test_reject_legacy_10_fields),
         cmocka_unit_test(test_reject_oversized_nonce),
@@ -662,6 +757,7 @@ int main(void) {
         cmocka_unit_test(test_reject_trailing_bytes),
         cmocka_unit_test(test_reject_list_length_mismatch),
         cmocka_unit_test(test_reject_string_where_list_expected),
+        cmocka_unit_test(test_contract_debug_stream),
         cmocka_unit_test(test_large_data_sets_flag_only),
         cmocka_unit_test(test_nonempty_access_list_sets_flag),
         cmocka_unit_test(test_short_data),

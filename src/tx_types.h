@@ -35,6 +35,7 @@ typedef struct {
     uint8_t gas_len;
 
     uint8_t to[ADDRESS_LENGTH];
+    uint8_t to_len;  /// 0 for contract creation, ADDRESS_LENGTH for a recipient
 
     uint8_t value[MAX_FIELD_SIZE];
     uint8_t value_len;
@@ -89,4 +90,6 @@ typedef struct {
     uint32_t field_pos;           /// payload bytes consumed so far
     uint32_t list_remaining;      /// outer list payload bytes still expected
     uint32_t total_len;           /// bytes fed so far, checked against TX_MAX_TOTAL_LEN
+    uint32_t data_start;  /// absolute offset of the first data byte, excluding its RLP header
+    uint32_t data_len;    /// complete data length, zero until its header is decoded
 } tx_stream_t;
