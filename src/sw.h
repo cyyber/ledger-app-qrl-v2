@@ -5,6 +5,42 @@
  */
 #define SW_OK 0x9000
 /**
+ * Status word for message bytes that cannot be safely reviewed as supported text.
+ */
+#define SW_MESSAGE_INVALID 0x6A80
+/**
+ * Status word for malformed or unsupported QRL typed-data schemas or values.
+ */
+#define SW_TYPED_DATA_INVALID SW_MESSAGE_INVALID /* the same status on purpose */
+/**
+ * Status word for invalid token metadata format or field values.
+ */
+#define SW_TOKEN_METADATA_INVALID 0x6A80
+/**
+ * Status word for failed token metadata authentication.
+ */
+#define SW_TOKEN_METADATA_UNTRUSTED 0x6982
+/**
+ * Status word for no configured token metadata issuer.
+ */
+#define SW_TOKEN_METADATA_NO_ISSUER 0x6A88
+/**
+ * Status word for malformed, duplicate or excessive typed-data format records.
+ */
+#define SW_TYPED_FILTER_INVALID 0x6A96
+/**
+ * Status word for a failed typed-data format record signature.
+ */
+#define SW_TYPED_FILTER_UNTRUSTED 0x6A97
+/**
+ * Status word for no configured typed-data format authority.
+ */
+#define SW_TYPED_FILTER_NO_ISSUER 0x6A98
+/**
+ * Status word for formats that do not match the typed message or token metadata.
+ */
+#define SW_TYPED_FILTER_MISMATCH 0x6A99
+/**
  * Status word for denied by user.
  */
 #define SW_DENY 0x6985
