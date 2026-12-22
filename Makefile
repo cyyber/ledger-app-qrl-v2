@@ -74,6 +74,35 @@ VARIANT_VALUES = QRL
 # Enabling DEBUG flag will enable PRINTF and disable optimizations
 #DEBUG = 1
 
+# ML-DSA-87 uses about 19500 bytes of application stack in emulator measurements.
+# Fail linking if static buffers leave less than this budget. Hardware syscall
+# overhead still needs validation on a physical Nano X.
+# The typed-data parser has a separate workspace cap in src/typed_data.h;
+# remeasure recursive parsing before increasing that cap or the parser limits.
+APP_STACK_MIN_SIZE = 20500
+
+########################################
+#        Token metadata issuer         #
+########################################
+# Optional trusted issuer for QRL token metadata: its uncompressed SEC1 P-256
+# public key as 130 hex characters (04 || x || y). Without an issuer the
+# metadata command is rejected; native transfers and blind signing still work.
+#   make TOKEN_METADATA_PUBLIC_KEY=04<x><y>
+# The key is validated and decoded here so that a misconfigured value stops the
+# build instead of shipping firmware that rejects every descriptor at runtime.
+# INSECURE public test authority (P-256 generator, private scalar 1): only
+# selectable through TOKEN_METADATA_TEST_KEY=1, which also requires DEBUG=1.
+include tools/issuer_key.mk
+$(eval $(call configure_issuer,TOKEN_METADATA))
+
+########################################
+#     Typed-data format authority      #
+########################################
+# Optional, independent P-256 issuer. Without it, supplied filters are refused.
+# Test authority requires DEBUG=1 and is rejected as a production public key.
+#   make TYPED_FILTER_PUBLIC_KEY=04<x><y>
+$(eval $(call configure_issuer,TYPED_FILTER))
+
 ########################################
 #     Application custom permissions   #
 ########################################
